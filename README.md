@@ -101,6 +101,7 @@ gpu-mode igpu
 | `system/etc/modprobe.d/nvidia.conf` | Enables `nvidia_drm modeset=1`, disables NVIDIA Runtime D3 power gating (`NVreg_DynamicPowerManagement=0x00`) to prevent idle `Xid 79` disconnects over TB5, and prevents `udev` from probing `nvidia` before BAR1 is resized. |
 | `system/usr/local/bin/rog-xg-mobile-init` | Minisforum's BIOS gives each rear TB5 port exactly **32.00 GB** of 64-bit prefetchable MMIO, while the RTX 5090 asks for **32 GB (BAR1) + 32 MB (BAR3) = 32.03 GB**—overflowing by 32 MB. This script verifies PCIe Extended Cap `0x0015` (Physical Resizable BAR) at `0x134`, steps BAR1 from 32 GB (`0x0f`) → **16 GB (`0x0e`)** via `setpci`, re-enumerates the host TB5 downstream port (`67:03.0` / `67:01.0`) so it reclaims its 32 GB window, and loads the `nvidia` open modules. |
 | `system/etc/systemd/system/rog-xg-mobile-rebar.service` | Runs `rog-xg-mobile-init` on boot (after `bolt.service`, before `display-manager.service`) and can be re-triggered after boot (no `RemainAfterExit=yes`). |
+| `system/etc/systemd/system/ollama.service.d/egpu.conf` | Orders `ollama.service` after `rog-xg-mobile-rebar.service` so Ollama never discovers 0 GPUs at boot, and enables Flash Attention + `q8_0` KV cache (`OLLAMA_CONTEXT_LENGTH=16384`) so 24–30B models stay 100% in VRAM without triggering TB5 UVM `Xid 32` / `0x60` errors. |
 | `system/etc/udev/rules.d/91-rog-xg-mobile-hotplug.rules` | Automatically triggers `rog-xg-mobile-rebar.service` if the XG Mobile is plugged in after booting unplugged. |
 | `system/etc/udev/rules.d/90-dri-gpu-symlinks.rules` | Creates stable, **colon-free** symlinks `/dev/dri/amd-igpu` and `/dev/dri/nvidia-egpu`. Hyprland/Aquamarine splits `AQ_DRM_DEVICES` on `:`, so `/dev/dri/by-path/pci-0000:...` paths crash Hyprland on login. |
 | `user/config/hypr/gpu-mode.lua` | Sets `AQ_DRM_DEVICES` from `~/.config/hypr/gpu-mode.state`, automatically falls back to AMD iGPU if booted unplugged, and restores `LIBVA_DRIVER_NAME=radeonsi` / `__GLX_VENDOR_LIBRARY_NAME=mesa` in `igpu` mode (preventing Omarchy's `default/hypr/nvidia.lua` from breaking Chromium video playback when the 5090 has `boot_vga=1`). |
@@ -121,3 +122,15 @@ gpu-mode igpu
   journalctl -b -u rog-xg-mobile-rebar.service
   journalctl -b -k | grep -iE 'nvidia|nvrm|AMD-Vi|96:00'
   ```
+
+---
+
+## Power Behavior & Potential Improvements
+
+While idle, the RTX 5090 automatically drops to **`P8`** (**~9.4 W**, 180 MHz core, 405 MHz VRAM, PCIe Gen 1, ~48°C). True 0 W `D3cold` sleep is intentionally disabled (`NVreg_DynamicPowerManagement=0x00`, `nvidia-smi -pm 1`) because external TB5 eGPUs lack ACPI `_PR3` power-rail hooks on Linux and any `D3cold` power-cycle resets BAR1 back to 32 GB (causing `Xid 79` / `BAR1 is 0M` on wake).
+
+### Potential future improvements
+* **Per-link ASPM instead of global `pcie_aspm=off`:** Currently `pcie_aspm=off` disables PCIe ASPM across the entire MS-S1 Max (NVMe SSDs, Wi-Fi 7, dual 10GbE NICs). Removing global `pcie_aspm=off` from Limine and instead writing `0` to `/sys/bus/pci/devices/<dev>/link/l1_aspm` **only** on the Barlow Ridge TB5 + RTX 5090 links inside `rog-xg-mobile-init` would let the rest of the MS-S1 Max enter deeper idle/package C-states while keeping the eGPU link stable.
+* **True 0 W when unused for long stretches:** Because hot-plugging brings the 5090 online automatically in ~3s without rebooting, keeping the XG Mobile unplugged (or on a switched/smart power strip) when not gaming or running local LLMs gives 0 W draw with minimal friction.
+* **USB-C → DisplayPort for MS-S1 Max iGPU output:** Switching the MS-S1 Max's display connection from HDMI 2.1 to USB-C → DisplayPort avoids the AMD `amdgpu` HDMI 2.1 FRL DPMS wake issue on the Dell U4320Q, allowing Omarchy's automatic `idle.lock` / DPMS-off to be re-enabled safely.
+
