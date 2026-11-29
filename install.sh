@@ -78,7 +78,7 @@ if command -v limine-update >/dev/null 2>&1; then
   sudo limine-update
 else
   echo "WARNING: 'limine-update' not found. Add these kernel parameters to your bootloader manually:"
-  echo "  pcie_port_pm=off amd_iommu=on iommu=pt"
+  echo "  pcie_port_pm=off pcie_aspm=off thunderbolt.clx=0 amd_iommu=on iommu=pt"
 fi
 
 echo "==> Installing user scripts and Hyprland GPU mode config..."

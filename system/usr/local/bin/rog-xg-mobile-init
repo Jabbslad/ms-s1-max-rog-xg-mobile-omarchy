@@ -62,3 +62,6 @@ modprobe nvidia
 modprobe nvidia_modeset
 modprobe nvidia_uvm
 modprobe nvidia_drm
+
+# Keep GPU initialized across idle periods to prevent TB5 wake Xid 79 drops
+nvidia-smi -pm 1 >/dev/null 2>&1 || true
