@@ -68,6 +68,7 @@ sudo install -Dm0644 "$SCRIPT_DIR/system/etc/modprobe.d/nvidia.conf" /etc/modpro
 sudo install -Dm0644 "$SCRIPT_DIR/system/etc/udev/rules.d/90-dri-gpu-symlinks.rules" /etc/udev/rules.d/90-dri-gpu-symlinks.rules
 sudo install -Dm0644 "$SCRIPT_DIR/system/etc/udev/rules.d/91-rog-xg-mobile-hotplug.rules" /etc/udev/rules.d/91-rog-xg-mobile-hotplug.rules
 sudo install -Dm0644 "$SCRIPT_DIR/system/etc/systemd/system/rog-xg-mobile-rebar.service" /etc/systemd/system/rog-xg-mobile-rebar.service
+sudo install -Dm0644 "$SCRIPT_DIR/system/etc/systemd/system/ollama.service.d/egpu.conf" /etc/systemd/system/ollama.service.d/egpu.conf
 sudo install -Dm0755 "$SCRIPT_DIR/system/usr/local/bin/rog-xg-mobile-init" /usr/local/bin/rog-xg-mobile-init
 
 echo "==> Enabling systemd service and reloading udev..."

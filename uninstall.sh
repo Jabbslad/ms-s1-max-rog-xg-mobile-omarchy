@@ -13,6 +13,7 @@ echo "==> Disabling and removing systemd service, udev rules, modprobe, and Limi
 sudo systemctl disable rog-xg-mobile-rebar.service 2>/dev/null || true
 sudo rm -f \
   /etc/systemd/system/rog-xg-mobile-rebar.service \
+  /etc/systemd/system/ollama.service.d/egpu.conf \
   /etc/udev/rules.d/90-dri-gpu-symlinks.rules \
   /etc/udev/rules.d/91-rog-xg-mobile-hotplug.rules \
   /etc/modprobe.d/nvidia.conf \

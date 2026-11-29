@@ -65,3 +65,6 @@ modprobe nvidia_drm
 
 # Keep GPU initialized across idle periods to prevent TB5 wake Xid 79 drops
 nvidia-smi -pm 1 >/dev/null 2>&1 || true
+
+# If Ollama is already running (e.g. hot-plug after boot), restart it so it discovers the 5090
+systemctl try-restart ollama.service >/dev/null 2>&1 || true
