@@ -1,0 +1,64 @@
+#!/bin/bash
+set -euo pipefail
+
+exec 9>/run/rog-xg-mobile-init.lock
+flock -n 9 || exit 0
+
+find_5090() {
+  for d in /sys/bus/pci/devices/*; do
+    [[ -r "$d/vendor" && -r "$d/device" ]] || continue
+    if [[ $(<"$d/vendor") == "0x10de" && $(<"$d/device") == "0x2c18" ]]; then
+      basename "$d"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Wait briefly for TB5 enumeration if GC34X is attached
+DEV=""
+if grep -q "GC34X" /sys/bus/thunderbolt/devices/*/device_name 2>/dev/null; then
+  for _ in $(seq 1 16); do
+    if DEV=$(find_5090); then break; fi
+    sleep 0.5
+  done
+else
+  DEV=$(find_5090) || true
+fi
+
+if [[ -z "$DEV" ]]; then
+  exit 0
+fi
+
+# Already bound and working — nothing to do
+if [[ -e "/sys/bus/pci/devices/$DEV/driver" ]]; then
+  exit 0
+fi
+
+# Check if BAR1 (line 2 of resource) is unassigned
+BAR1_START=$(sed -n "2p" "/sys/bus/pci/devices/$DEV/resource" | awk '{print $1}')
+if [[ "$BAR1_START" == "0x0000000000000000" ]]; then
+  # Verify PCIe Extended Capability ID 0x0015 (Physical Resizable BAR) at offset 0x134
+  CAP_ID=$(setpci -s "$DEV" 0x134.w)
+  CUR=$(setpci -s "$DEV" 0x13d.b)
+  if [[ "$CAP_ID" == "0015" && "$CUR" == "0f" ]]; then
+    echo "rog-xg-mobile-init: resizing $DEV BAR1 from 32GB (0f) to 16GB (0e)"
+    setpci -s "$DEV" 0x13d.b=0e:3f
+  fi
+  # Walk up 3 levels (96:00.0 -> 95:00.0 -> 94:00.0 -> 67:03.0 / 67:01.0 Barlow Ridge host port)
+  # so the host downstream port reclaims its full 32GB window for the 16GB+32MB BARs.
+  HOST_PORT=$(basename "$(dirname "$(dirname "$(dirname "$(readlink -f "/sys/bus/pci/devices/$DEV")")")")")
+  if [[ -w "/sys/bus/pci/devices/$HOST_PORT/remove" ]]; then
+    echo "rog-xg-mobile-init: re-enumerating host TB5 port $HOST_PORT"
+    echo 1 > "/sys/bus/pci/devices/$HOST_PORT/remove"
+    sleep 1
+    echo 1 > /sys/bus/pci/rescan
+    sleep 2
+  fi
+fi
+
+# Load NVIDIA open driver stack now that BAR1 is assigned and IOMMU is in passthrough
+modprobe nvidia
+modprobe nvidia_modeset
+modprobe nvidia_uvm
+modprobe nvidia_drm

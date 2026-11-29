@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+
+# Standalone detached helper invoked by `gpu-mode ... --apply` via systemd-run.
+# Never disables DRM connectors, so the target display always stays live and
+# manually switching the monitor input is always a guaranteed fallback.
+
+TARGET_VCP="${1:?missing VCP value}"
+MONITOR_MODEL="${2:-DELL U4320Q}"
+
+systemctl restart sddm
+sleep 3
+
+if command -v ddcutil >/dev/null 2>&1; then
+  BUSES=$(ddcutil --disable-dynamic-sleep detect --brief 2>/dev/null | awk -v model="$MONITOR_MODEL" '
+    /I2C bus:/ { sub(".*/dev/i2c-", "", $NF); bus=$NF }
+    index($0, model) && bus != "" { print bus; bus="" }
+  ')
+  for bus in $BUSES; do
+    ddcutil --disable-dynamic-sleep --bus "$bus" setvcp 60 "$TARGET_VCP" 2>/dev/null || true
+  done
+fi

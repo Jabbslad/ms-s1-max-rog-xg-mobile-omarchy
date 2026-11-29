@@ -1,0 +1,11 @@
+[Unit]
+Description=Resize ROG XG Mobile RTX 5090 BAR1 and load NVIDIA driver
+After=bolt.service systemd-udev-settle.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/rog-xg-mobile-init
+
+[Install]
+WantedBy=multi-user.target

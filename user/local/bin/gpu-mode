@@ -1,0 +1,117 @@
+#!/bin/bash
+set -euo pipefail
+
+STATE_FILE="$HOME/.config/hypr/gpu-mode.state"
+HELPER="$HOME/.local/bin/gpu-mode-apply-helper"
+MONITOR_MODEL="${GPU_MODE_MONITOR:-DELL U4320Q}"
+IGPU_INPUT="${GPU_MODE_IGPU_INPUT:-0x11}"   # HDMI-1 (MS-S1 Max)
+EGPU_INPUT="${GPU_MODE_EGPU_INPUT:-0x1b}"   # USB-C / DP (ROG XG Mobile)
+
+usage() {
+  cat <<'EOF'
+Usage: gpu-mode [status | igpu | egpu | toggle] [--apply]
+
+Switch which GPU drives your Hyprland display session:
+  status        Show saved mode, active session GPU, and detected DRM devices
+  igpu          Drive display via MS-S1 Max HDMI-1 (AMD Radeon 8060S); RTX 5090 stays available for CUDA & egpu-run
+  egpu          Drive display directly via ROG XG Mobile (RTX 5090) for max gaming FPS
+  toggle        Switch to whichever mode is not currently active
+  --apply       Restart SDDM onto the target GPU and switch monitor input via DDC/CI
+EOF
+}
+
+current_configured_mode() {
+  if [[ -r "$STATE_FILE" ]]; then
+    tr -d '[:space:]' < "$STATE_FILE"
+  else
+    echo "igpu"
+  fi
+}
+
+current_active_mode() {
+  case "${AQ_DRM_DEVICES:-}" in
+    */nvidia-egpu*) echo "egpu" ;;
+    */amd-igpu*)    echo "igpu" ;;
+    *)              current_configured_mode ;;
+  esac
+}
+
+show_status() {
+  local configured active
+  configured=$(current_configured_mode)
+  active=$(current_active_mode)
+  echo "Active session  : $active (${AQ_DRM_DEVICES:-<auto>})"
+  if [[ "$configured" != "$active" ]]; then
+    echo "Saved on disk   : $configured (fell back to $active because eGPU was not connected at login)"
+  else
+    echo "Saved on disk   : $configured"
+  fi
+  if [[ -e /dev/dri/amd-igpu ]]; then
+    echo "AMD iGPU        : /dev/dri/amd-igpu -> $(readlink -f /dev/dri/amd-igpu)"
+  else
+    echo "AMD iGPU        : NOT FOUND"
+  fi
+  if [[ -e /dev/dri/nvidia-egpu ]]; then
+    echo "NVIDIA eGPU     : /dev/dri/nvidia-egpu -> $(readlink -f /dev/dri/nvidia-egpu)"
+  else
+    echo "NVIDIA eGPU     : not connected / driver not loaded"
+  fi
+}
+
+apply_now() {
+  local target_vcp="$1"
+  sudo -v
+  sudo systemd-run --no-block --unit="gpu-mode-switch-$(date +%s)" \
+    "$HELPER" "$target_vcp" "$MONITOR_MODEL"
+}
+
+CMD="${1:-status}"
+APPLY=0
+if [[ "${2:-}" == "--apply" ]]; then
+  APPLY=1
+fi
+
+if [[ "$CMD" == "toggle" ]]; then
+  if [[ "$(current_active_mode)" == "egpu" ]]; then
+    CMD="igpu"
+  else
+    CMD="egpu"
+  fi
+fi
+
+case "$CMD" in
+  status)
+    show_status
+    ;;
+  igpu)
+    echo "igpu" > "$STATE_FILE"
+    echo "Set display mode to: igpu (AMD Radeon 8060S on MS-S1 Max HDMI-1)"
+    if (( APPLY )); then
+      echo "Restarting SDDM onto AMD iGPU and switching monitor to HDMI-1..."
+      apply_now "$IGPU_INPUT"
+    else
+      echo "Saved for next reboot/login (or run 'gpu-mode igpu --apply' to switch now)."
+    fi
+    ;;
+  egpu)
+    if [[ ! -e /dev/dri/nvidia-egpu ]]; then
+      echo "Error: /dev/dri/nvidia-egpu not found. Plug in the ROG XG Mobile and verify 'nvidia-smi' first." >&2
+      exit 1
+    fi
+    echo "egpu" > "$STATE_FILE"
+    echo "Set display mode to: egpu (NVIDIA RTX 5090 direct via ROG XG Mobile)"
+    if (( APPLY )); then
+      echo "Restarting SDDM onto RTX 5090 and switching monitor to ROG XG Mobile..."
+      apply_now "$EGPU_INPUT"
+    else
+      echo "Saved for next reboot/login (or run 'gpu-mode egpu --apply' to switch now)."
+    fi
+    ;;
+  -h|--help|help)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 1
+    ;;
+esac

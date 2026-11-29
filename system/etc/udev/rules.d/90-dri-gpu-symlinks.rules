@@ -1,0 +1,4 @@
+# Stable, colon-free DRM symlinks for Hyprland AQ_DRM_DEVICES
+# (Aquamarine splits AQ_DRM_DEVICES on ':', so /dev/dri/by-path/pci-0000:... cannot be used.)
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", ENV{DEVTYPE}=="drm_minor", SUBSYSTEMS=="pci", ATTRS{vendor}=="0x1002", ATTRS{device}=="0x1586", SYMLINK+="dri/amd-igpu"
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", ENV{DEVTYPE}=="drm_minor", SUBSYSTEMS=="pci", ATTRS{vendor}=="0x10de", ATTRS{device}=="0x2c18", SYMLINK+="dri/nvidia-egpu"

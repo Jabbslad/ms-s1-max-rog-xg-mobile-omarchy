@@ -1,0 +1,120 @@
+# MS-S1 Max + ROG XG Mobile (2025) RTX 5090 on Omarchy Linux
+
+Reproducible setup, automation scripts, and Hyprland display-switching tools for running an **ASUS ROG XG Mobile (2025) RTX 5090 Laptop GPU (`GC34X`, PCI ID `10de:2c18`)** over **Thunderbolt 5 (80 Gb/s)** on a **Minisforum MS-S1 Max** (AMD Strix Halo / Radeon 8060S + Intel JHL9580 Barlow Ridge TB5) running **Omarchy Linux** (Arch + Hyprland + Limine UKI).
+
+Tested on **Omarchy 4.5** / `linux-omarchy 7.2.15-4` / NVIDIA Open `615.78.08` / CUDA `13.4`:
+* **Thunderbolt 5 link:** 80 Gb/s bidirectional (PCIe 4.0 x4)
+* **Measured CUDA pinned transfer bandwidth:** **5.80 GB/s H2D** / **6.16 GB/s D2H**
+* **VRAM & ReBAR:** 24,463 MiB VRAM with **16 GB Resizable BAR**
+
+---
+
+## Hardware & Cabling Prerequisites
+
+1. **Use a REAR 80Gbps USB4 v2 / TB5 port on the MS-S1 Max.** The two rear ports are backed by the Intel JHL9580 Barlow Ridge Thunderbolt 5 controller; the front ports are 40Gbps AMD USB4.
+2. **Connect the ROG XG Mobile directly** to the MS-S1 Max rather than daisy-chaining behind another TB5 dock so the RTX 5090 gets its own dedicated 32 GB PCIe MMIO bridge window and full bandwidth.
+3. **BIOS settings:** Ensure **Above 4G Decoding**, **Resizable BAR**, and **USB4 / Thunderbolt PCIe Tunneling** are enabled.
+
+---
+
+## Quick Install
+
+```bash
+git clone https://github.com/Jabbslad/ms-s1-max-rog-xg-mobile-omarchy.git
+cd ms-s1-max-rog-xg-mobile-omarchy
+./install.sh
+```
+
+Options:
+* `./install.sh --no-cuda` — skip installing the Arch `cuda` toolkit package.
+* `./install.sh --skip-packages` — deploy only the configs and scripts.
+
+Then **reboot** with the ROG XG Mobile plugged into a rear TB5 port. If it wasn't connected during `./install.sh`, enroll it once over Thunderbolt:
+```bash
+boltctl list
+boltctl enroll --policy auto <device-uuid>
+```
+
+Verify everything came up:
+```bash
+nvidia-smi
+gpu-mode status
+```
+
+To cleanly revert all configuration changes:
+```bash
+./uninstall.sh
+```
+
+---
+
+## Daily Usage
+
+### 1. Check status
+```bash
+gpu-mode status
+```
+
+### 2. Default `igpu` mode (recommended for everyday work + CUDA + offloaded gaming)
+Your desktop stays on the AMD Radeon 8060S (MS-S1 Max HDMI-1), while the RTX 5090 is ready for:
+* **CUDA / AI / LLM workloads (`llama.cpp`, PyTorch, etc.):** automatically detect the RTX 5090 with no extra flags.
+* **Games / 3D apps via PRIME render offload** (without restarting your desktop):
+  ```bash
+  egpu-run <command>
+  # Steam Launch Option: egpu-run %command%
+  ```
+
+### 3. Direct-display `egpu` mode (maximum gaming FPS)
+Switches Hyprland to render directly on the RTX 5090 over the ROG XG Mobile's display output:
+```bash
+# Switch immediately (restarts SDDM — closes open GUI windows — and flips monitor input via DDC/CI)
+gpu-mode egpu --apply
+
+# Switch back to AMD iGPU
+gpu-mode igpu --apply
+
+# Or toggle between the two
+gpu-mode toggle --apply
+
+# Queue a switch for your next reboot/logout without closing current windows
+gpu-mode egpu
+gpu-mode igpu
+```
+
+> **Monitor DDC/CI settings:** `gpu-mode` defaults to `DELL U4320Q` with `HDMI-1` (`0x11`) for the MS-S1 Max and `0x1b` (USB-C / DP) for the ROG XG Mobile. Override with environment variables if needed:
+> `GPU_MODE_MONITOR`, `GPU_MODE_IGPU_INPUT`, `GPU_MODE_EGPU_INPUT`.
+> Tip: turn **Input Source → Auto Select: Off** in your monitor's OSD so plugging a cable never hijacks your active input.
+
+### 4. Hot-plugging caveats
+* **Boot plugged in** or **boot unplugged → plug in once**: works automatically (udev triggers `rog-xg-mobile-rebar.service` on plug-in).
+* **Repeated unplug/re-plug within the same boot**: once `nvidia` is loaded in kernel memory, a second plug-in tries to probe the 5090 before BAR1 is resized, causing `BAR1 is 0M`. Reboot between dock/undock cycles if you need to re-attach.
+* **Before unplugging while running**: switch to `igpu` mode and close any apps using the 5090 (`nvidia-smi` should show no processes). Never pull the TB5 cable while Hyprland is driving the display on the 5090.
+
+---
+
+## Why Every File Exists (Root Causes Solved)
+
+| File | Problem it solves |
+| --- | --- |
+| `system/etc/limine-entry-tool.d/egpu.conf` | **`pcie_port_pm=off`** prevents Strix Halo from suspending Barlow Ridge PCIe bridges into `D3hot` (which hides the 5090 and causes the XG Mobile's internal USB hub to reset every ~18s). **`amd_iommu=on iommu=pt`** puts the 5090 in `identity` passthrough mode (fixing `AMD-Vi: IO_PAGE_FAULT` / `kbusVerifyBar2_GB202: MMUTest BAR2 readback returned garbage 0xffffffff`) while keeping AMD-Vi active for the Strix Halo XDNA 2 NPU and sleep states. |
+| `system/etc/modprobe.d/nvidia.conf` | Enables `nvidia_drm modeset=1` and prevents `udev` from probing `nvidia` before BAR1 is resized (avoids `NVRM: BAR1 is 0M` and driver teardown oopses). |
+| `system/usr/local/bin/rog-xg-mobile-init` | Minisforum's BIOS gives each rear TB5 port exactly **32.00 GB** of 64-bit prefetchable MMIO, while the RTX 5090 asks for **32 GB (BAR1) + 32 MB (BAR3) = 32.03 GB**—overflowing by 32 MB. This script verifies PCIe Extended Cap `0x0015` (Physical Resizable BAR) at `0x134`, steps BAR1 from 32 GB (`0x0f`) → **16 GB (`0x0e`)** via `setpci`, re-enumerates the host TB5 downstream port (`67:03.0` / `67:01.0`) so it reclaims its 32 GB window, and loads the `nvidia` open modules. |
+| `system/etc/systemd/system/rog-xg-mobile-rebar.service` | Runs `rog-xg-mobile-init` on boot (after `bolt.service`, before `display-manager.service`) and can be re-triggered after boot (no `RemainAfterExit=yes`). |
+| `system/etc/udev/rules.d/91-rog-xg-mobile-hotplug.rules` | Automatically triggers `rog-xg-mobile-rebar.service` if the XG Mobile is plugged in after booting unplugged. |
+| `system/etc/udev/rules.d/90-dri-gpu-symlinks.rules` | Creates stable, **colon-free** symlinks `/dev/dri/amd-igpu` and `/dev/dri/nvidia-egpu`. Hyprland/Aquamarine splits `AQ_DRM_DEVICES` on `:`, so `/dev/dri/by-path/pci-0000:...` paths crash Hyprland on login. |
+| `user/config/hypr/gpu-mode.lua` | Sets `AQ_DRM_DEVICES` from `~/.config/hypr/gpu-mode.state`, automatically falls back to AMD iGPU if booted unplugged, and restores `LIBVA_DRIVER_NAME=radeonsi` / `__GLX_VENDOR_LIBRARY_NAME=mesa` in `igpu` mode (preventing Omarchy's `default/hypr/nvidia.lua` from breaking Chromium video playback when the 5090 has `boot_vga=1`). |
+| `user/local/bin/gpu-mode` & `gpu-mode-apply-helper` | Switches modes safely using a standalone script via `systemd-run` (avoiding systemd `${var}` expansion in inline `bash -c` and never forcing DRM connectors `off`). Switches Dell U4320Q input over every matching I2C bus **after** SDDM starts outputting a live signal on the target GPU. |
+| `user/local/bin/egpu-run` | PRIME render offload wrapper (`__NV_PRIME_RENDER_OFFLOAD=1`, `__VK_LAYER_NV_optimus=NVIDIA_only`, `__GLX_VENDOR_LIBRARY_NAME=nvidia`). |
+
+---
+
+## Recovery & Troubleshooting
+
+* **Screen stays black after switching modes:** No DRM connector is ever forced `off`, so simply press your monitor's input button to select HDMI-1 or the XG Mobile input.
+* **Hyprland fails to start:** Drop to a TTY (`Ctrl + Alt + F3`), check `~/.cache/hyprland/hyprlandCrashReport*.txt`, or run `./uninstall.sh`.
+* **Early boot issue:** At the **Limine** boot menu, select **Snapshots** to boot a pre-change Snapper snapshot, or press `e` on Omarchy to edit kernel parameters for a single boot.
+* **Verify live initialization logs:**
+  ```bash
+  journalctl -b -u rog-xg-mobile-rebar.service
+  journalctl -b -k | grep -iE 'nvidia|nvrm|AMD-Vi|96:00'
+  ```
