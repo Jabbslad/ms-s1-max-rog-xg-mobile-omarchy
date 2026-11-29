@@ -28,6 +28,7 @@ cd ms-s1-max-rog-xg-mobile-omarchy
 Options:
 * `./install.sh --no-cuda` — skip installing the Arch `cuda` toolkit package.
 * `./install.sh --skip-packages` — deploy only the configs and scripts.
+* `./install.sh --keep-idle-lock` — leave Omarchy's `idle.lock` timeout unchanged (by default `install.sh` sets `idle.lock = 0` in `~/.config/omarchy/shell.json` to prevent AMD `amdgpu` HDMI 2.1 DPMS wake black screens on monitors like the Dell U4320Q).
 
 Then **reboot** with the ROG XG Mobile plugged into a rear TB5 port. If it wasn't connected during `./install.sh`, enroll it once over Thunderbolt:
 ```bash
@@ -110,6 +111,8 @@ gpu-mode igpu
 
 ## Recovery & Troubleshooting
 
+* **Screen stays black after idle / DPMS-off over HDMI:** AMD Strix Halo `amdgpu` HDMI 2.1 FRL can fail to re-sync with monitors like the Dell U4320Q after DPMS-off. `./install.sh` sets `"idle": { "lock": 0 }` in `~/.config/omarchy/shell.json` (which keeps the screensaver while preventing automatic DPMS-off), or switch the MS-S1 Max connection to USB-C → DisplayPort.
+* **BIOS keeps booting into Windows instead of Limine (dual-NVMe setup):** AMI's `FIXED BOOT ORDER` groups all NVMe drives under one `NVME:` slot and overrides `efibootmgr`. In BIOS go to **Setup → Boot**, scroll down past `Boot Option #4` into **`UEFI NVMe Drive BBS Priorities`**, set **Limine** as `Boot Option #1`, and Save & Exit (`systemctl reboot --firmware-setup` jumps straight to BIOS).
 * **Screen stays black after switching modes:** No DRM connector is ever forced `off`, so simply press your monitor's input button to select HDMI-1 or the XG Mobile input.
 * **Hyprland fails to start:** Drop to a TTY (`Ctrl + Alt + F3`), check `~/.cache/hyprland/hyprlandCrashReport*.txt`, or run `./uninstall.sh`.
 * **Early boot issue:** At the **Limine** boot menu, select **Snapshots** to boot a pre-change Snapper snapshot, or press `e` on Omarchy to edit kernel parameters for a single boot.

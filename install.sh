@@ -5,14 +5,16 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 INSTALL_CUDA=1
 SKIP_PACKAGES=0
+DISABLE_IDLE_LOCK=1
 
 for arg in "$@"; do
   case "$arg" in
-    --no-cuda)       INSTALL_CUDA=0 ;;
-    --skip-packages) SKIP_PACKAGES=1 ;;
+    --no-cuda)         INSTALL_CUDA=0 ;;
+    --skip-packages)   SKIP_PACKAGES=1 ;;
+    --keep-idle-lock)  DISABLE_IDLE_LOCK=0 ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./install.sh [--no-cuda] [--skip-packages]
+Usage: ./install.sh [--no-cuda] [--skip-packages] [--keep-idle-lock]
 
 Installs NVIDIA open kernel modules, Limine kernel parameters, BAR1 resize
 boot/hot-plug automation, colon-free DRM udev symlinks, and Hyprland GPU
@@ -20,8 +22,9 @@ mode switcher scripts for Minisforum MS-S1 Max + ASUS ROG XG Mobile (2025) RTX 5
 on Omarchy Linux.
 
 Options:
-  --no-cuda         Skip installing the Arch 'cuda' toolkit package
-  --skip-packages   Skip package installation (only deploy configs & scripts)
+  --no-cuda           Skip installing the Arch 'cuda' toolkit package
+  --skip-packages     Skip package installation (only deploy configs & scripts)
+  --keep-idle-lock    Leave Omarchy's idle.lock timeout unchanged in shell.json
 EOF
       exit 0
       ;;
@@ -114,6 +117,22 @@ if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}
     echo "WARNING: hyprctl configerrors reported:"
     echo "$ERRORS"
   fi
+fi
+
+SHELL_JSON="$HOME/.config/omarchy/shell.json"
+if (( DISABLE_IDLE_LOCK )) && [[ -f "$SHELL_JSON" ]] && command -v python3 >/dev/null 2>&1; then
+  echo "==> Disabling idle.lock in $SHELL_JSON (prevents AMD HDMI DPMS wake black screen)..."
+  cp "$SHELL_JSON" "${SHELL_JSON}.bak.$(date +%s)"
+  python3 - "$SHELL_JSON" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+data.setdefault("idle", {})["lock"] = 0
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
 fi
 
 echo "==> Checking Thunderbolt enrollment for ASUS GC34X..."
